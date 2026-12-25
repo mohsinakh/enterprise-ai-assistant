@@ -3,8 +3,9 @@ Ticket Service — mock Jira-like ticket system.
 Production swap: replace with jira.JIRA() client or REST call.
 """
 
-from datetime import datetime, timezone
-from data.mock_data import TICKETS, EMPLOYEES, next_ticket_id
+from config import now
+from data.mock_data import TICKETS, EMPLOYEES, next_ticket_id, resolve_employee
+from data.store import save_record
 
 PRIORITY_MAP = {"critical": "critical", "high": "high", "medium": "medium", "low": "low"}
 VALID_STATUSES = {"open", "in_progress", "resolved", "closed"}
@@ -24,12 +25,15 @@ def create_ticket(
     priority = PRIORITY_MAP.get(priority.lower(), "medium")
     tags = tags or []
 
-    # Auto-assign to first available employee if not specified
-    if not assignee_id or assignee_id not in EMPLOYEES:
-        assignee_id = "E001"  # default
+    # Unassigned tickets, and unknown names, go to the default owner
+    note = ""
+    if assignee_id:
+        assignee_id, problem = resolve_employee(assignee_id)
+        note = f" {problem}" if problem else ""
+    assignee_id = assignee_id or "E001"
 
     ticket_id = next_ticket_id()
-    now = datetime.now(timezone.utc).isoformat()
+    created_at = now()
 
     ticket = {
         "id": ticket_id,
@@ -39,12 +43,12 @@ def create_ticket(
         "priority": priority,
         "assignee": assignee_id,
         "tags": tags,
-        "created_at": now,
-        "updated_at": now,
+        "created_at": created_at,
+        "updated_at": created_at,
     }
 
-    # Persist to in-memory store (would be DB write in prod)
     TICKETS[ticket_id] = ticket
+    save_record("ticket", ticket)
 
     assignee = EMPLOYEES[assignee_id]
     return {
@@ -54,8 +58,8 @@ def create_ticket(
         "status": "open",
         "tags": tags,
         "assignee_name": assignee["name"],
-        "created_at": now,
-        "message": f"Ticket {ticket_id} created and assigned to {assignee['name']} ({assignee['email']}).",
+        "created_at": created_at,
+        "message": f"Ticket {ticket_id} created and assigned to {assignee['name']} ({assignee['email']}).{note}",
     }
 
 
@@ -70,7 +74,8 @@ def update_ticket_status(ticket_id: str, new_status: str, comment: str = "") -> 
 
     old_status = TICKETS[tid]["status"]
     TICKETS[tid]["status"] = new_status
-    TICKETS[tid]["updated_at"] = datetime.now(timezone.utc).isoformat()
+    TICKETS[tid]["updated_at"] = now()
+    save_record("ticket", TICKETS[tid])
 
     message = f"Ticket {tid} moved from {old_status} to {new_status}."
     if comment:
@@ -93,6 +98,10 @@ def search_tickets(
 ) -> dict:
     """Searches and filters tickets by keyword, status, priority, assignee, or tag."""
     kw = keyword.lower().strip()
+    if assignee_id:
+        assignee_id, problem = resolve_employee(assignee_id)
+        if problem:
+            return {"error": problem, "count": 0, "tickets": []}
     results = []
 
     for t in TICKETS.values():

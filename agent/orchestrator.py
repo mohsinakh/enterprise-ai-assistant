@@ -1,70 +1,144 @@
 """
-Agent Orchestrator — Ollama (local Llama) edition.
+Agent Orchestrator.
 
-Ollama exposes an OpenAI-compatible endpoint:
-  POST http://localhost:11434/v1/chat/completions
-
-Tool calling format is OpenAI-style:
-  - tools: list of {type: "function", function: {name, description, parameters}}
-  - response: message.tool_calls[].function.{name, arguments}
+Works with any provider that has an OpenAI-compatible endpoint (see config.py):
+  Ollama : http://localhost:11434/v1/chat/completions
+  Groq   : https://api.groq.com/openai/v1/chat/completions
 
 Flow:
   1. Build messages (system + history + user turn)
-  2. POST to Ollama /v1/chat/completions with tool definitions
-  3. If finish_reason == "tool_calls" → execute tool → send result back → get final answer
-  4. If finish_reason == "stop"       → return text directly
-  5. Append exchange to session memory
+  2. POST them with the tool definitions
+  3. If the model asks for tools → run every one, send the results back, repeat
+  4. If the model answers in text → return it
+  5. Append the exchange to session memory
 """
 
+import asyncio
 import json
 import httpx
 import logging
+import math
+from typing import NamedTuple
+
 from agent.tools import TOOL_SCHEMAS_OPENAI, execute_tool
 from agent.session import get_history, append_turn
 from agent.memory import build_user_context_snippet
-from config import OLLAMA_BASE_URL, MODEL, MAX_TOKENS, SYSTEM_PROMPT
+from config import (
+    HISTORY_LIMIT, LLM_API_KEY, LLM_BASE_URL, LLM_PROVIDER, MAX_TOKENS, MODEL, SYSTEM_PROMPT, today,
+)
 
 logger = logging.getLogger(__name__)
 
-CHAT_URL = f"{OLLAMA_BASE_URL}/v1/chat/completions"
+MAX_TOOL_ROUNDS = 5      # model calls that may use tools, per question
+MAX_RETRIES = 4          # waits for a rate limit, per model call
+MAX_RETRY_WAIT = 30.0    # seconds; a longer wait (a daily limit) is reported instead
+
+CHAT_URL = f"{LLM_BASE_URL}/v1/chat/completions"
 
 
-async def _call_ollama(messages: list[dict], tools: list[dict]) -> dict:
-    """Single POST to Ollama's OpenAI-compatible chat endpoint."""
+class LLMError(RuntimeError):
+    """The model could not answer. The message is safe to show to the user."""
+
+    def __init__(self, message: str, status: int = 502, retry_after: int | None = None):
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+
+
+class AgentReply(NamedTuple):
+    answer: str
+    action_taken: str            # last tool that ran, or "none"
+    action_result: dict | None
+    actions: list[dict]          # every tool that ran: {"name", "result"}
+
+
+def _retry_wait(resp: httpx.Response, attempt: int) -> float:
+    """Seconds to wait after a 429: what the provider asks for, else 1, 2, 4, 8."""
+    try:
+        return max(float(resp.headers["retry-after"]), 0.0)
+    except (KeyError, ValueError):
+        return float(2 ** attempt)
+
+
+def _run_tool_call(tool_call: dict, user_key: str) -> tuple[dict, str | None]:
+    """Runs one tool call. A bad call becomes an error the model can read and correct."""
+    fn = tool_call["function"]
+    try:
+        tool_input = json.loads(fn.get("arguments") or "{}") or {}
+        # Small models send null for optional arguments they do not need.
+        tool_input = {k: v for k, v in tool_input.items() if v is not None}
+        logger.info("Tool called: %s", fn["name"])
+        logger.debug("Tool input: %s", tool_input)   # may hold personal data
+        return execute_tool(fn["name"], tool_input, user_key)
+    except KeyError as e:
+        return {"error": f"Missing required argument {e} for {fn['name']}."}, None
+    except (ValueError, TypeError, AttributeError) as e:
+        return {"error": f"Invalid call to {fn['name']}: {e}"}, None
+
+
+async def _call_llm(messages: list[dict], tools: list[dict]) -> dict:
+    """Single POST to the provider's OpenAI-compatible chat endpoint."""
     payload = {
         "model": MODEL,
         "max_tokens": MAX_TOKENS,
         "messages": messages,
-        "tools": tools,
         "stream": False,
+        "temperature": 0.1,   # facts, not creativity
     }
+    if tools:
+        payload["tools"] = tools
+    if "gpt-oss" in MODEL:
+        payload["reasoning_effort"] = "low"   # picking a tool needs little thinking
+    headers = {"Authorization": f"Bearer {LLM_API_KEY}"} if LLM_API_KEY else {}
     async with httpx.AsyncClient(timeout=120) as client:  # local models can be slow
-        resp = await client.post(CHAT_URL, json=payload)
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                resp = await client.post(CHAT_URL, json=payload, headers=headers)
+            except httpx.TimeoutException:
+                raise LLMError("The language model took too long to answer. Please try again.", 504)
+            except httpx.HTTPError as e:
+                logger.error("%s unreachable: %s", LLM_PROVIDER, e)
+                raise LLMError(f"The language model ({LLM_PROVIDER}) cannot be reached right now.", 503)
+            if resp.status_code != 429 or attempt == MAX_RETRIES:
+                break
+            wait = _retry_wait(resp, attempt)
+            if wait > MAX_RETRY_WAIT:
+                break
+            logger.info("Rate limited, retrying in %.1fs", wait)
+            await asyncio.sleep(wait)
 
     if resp.status_code != 200:
-        logger.error("Ollama error %s: %s", resp.status_code, resp.text)
-        raise RuntimeError(f"Ollama returned {resp.status_code}: {resp.text[:300]}")
+        # The provider's text can name the account, so it is logged and never returned.
+        logger.error("%s error %s: %s", LLM_PROVIDER, resp.status_code, resp.text[:500])
+        if resp.status_code == 429:
+            wait = math.ceil(_retry_wait(resp, 0))
+            raise LLMError(f"The language model's usage limit is reached. Try again in {_duration(wait)}.", 503, wait)
+        if resp.status_code in (401, 403):
+            raise LLMError("The language model rejected the server's key. Check the LLM settings.")
+        if resp.status_code == 404:
+            raise LLMError(f"The model '{MODEL}' is not available from {LLM_PROVIDER}.")
+        raise LLMError("The language model could not process this request. Try rephrasing it.")
 
     return resp.json()
+
+
+def _duration(seconds: int) -> str:
+    return f"{seconds} seconds" if seconds < 90 else f"{math.ceil(seconds / 60)} minutes"
 
 
 async def run_agent(
     question: str,
     session_id: str,
     user_key: str,
-) -> tuple[str, str, dict | None]:
+) -> AgentReply:
     """
-    Runs one turn of the agent against a local Llama model via Ollama.
+    Runs one turn of the agent.
 
-    Returns:
-        (answer_text, action_taken, action_result)
+    Raises LLMError when the model cannot be reached or refuses.
     """
-    history = get_history(session_id)
+    history = get_history(session_id, limit=HISTORY_LIMIT)
 
-    # Tell the model its own user_key so it can pass it correctly to
-    # set_user_preference / get_user_preferences, and remind it of anything
-    # already known about this user.
-    system_prompt = f"{SYSTEM_PROMPT}\n\nCurrent user_key for preference tools: {user_key}"
+    system_prompt = f"{SYSTEM_PROMPT}- Today's date is {today():%A %Y-%m-%d}.\n"
     known_context = build_user_context_snippet(user_key)
     if known_context:
         system_prompt += f"\n\nKnown about this user:\n{known_context}"
@@ -79,59 +153,38 @@ async def run_agent(
     action_taken = "none"
     action_result = None
     final_answer = ""
+    actions: list[dict] = []
 
-    # ------------------------------------------------------------------ #
-    # Call 1: Ollama decides whether to call a tool or answer directly    #
-    # ------------------------------------------------------------------ #
-    data = await _call_ollama(messages, TOOL_SCHEMAS_OPENAI)
+    for round_no in range(MAX_TOOL_ROUNDS + 1):
+        # The last round gets no tools, so the model has to answer.
+        tools = TOOL_SCHEMAS_OPENAI if round_no < MAX_TOOL_ROUNDS else []
+        data = await _call_llm(messages, tools)
+        message = data["choices"][0]["message"]
+        tool_calls = message.get("tool_calls") or []
 
-    choice = data["choices"][0]
-    finish_reason = choice.get("finish_reason")
-    message = choice["message"]
+        if not tool_calls:
+            final_answer = (message.get("content") or "").strip()
+            break
 
-    # ------------------------------------------------------------------ #
-    # Tool-use branch                                                      #
-    # ------------------------------------------------------------------ #
-    if finish_reason == "tool_calls" and message.get("tool_calls"):
-        tool_call = message["tool_calls"][0]          # handle first tool call
-        fn = tool_call["function"]
-        tool_name = fn["name"]
-        tool_call_id = tool_call["id"]
-
-        # arguments arrives as a JSON string from Ollama
-        try:
-            tool_input = json.loads(fn["arguments"])
-        except json.JSONDecodeError as e:
-            raise RuntimeError(f"Ollama returned malformed tool arguments: {e}")
-
-        logger.info("Tool called: %s | input: %s", tool_name, tool_input)
-
-        action_result, action_taken = execute_tool(tool_name, tool_input)
-
-        # Append assistant's tool-call turn + tool result, then ask for summary
-        messages.append(message)                      # assistant's tool_calls turn
+        # Every tool call needs its own result, or the provider rejects the next request.
         messages.append({
-            "role": "tool",
-            "tool_call_id": tool_call_id,
-            "name": tool_name,
-            "content": json.dumps(action_result),
+            "role": "assistant",
+            "content": message.get("content") or "",
+            "tool_calls": tool_calls,
         })
-
-        # ------------------------------------------------------------------ #
-        # Call 2: Ollama wraps the tool result in natural language            #
-        # ------------------------------------------------------------------ #
-        followup = await _call_ollama(messages, TOOL_SCHEMAS_OPENAI)
-        followup_message = followup["choices"][0]["message"]
-        final_answer = (followup_message.get("content") or "").strip()
-
-    # ------------------------------------------------------------------ #
-    # Direct answer branch (no tool needed)                               #
-    # ------------------------------------------------------------------ #
-    else:
-        final_answer = (message.get("content") or "").strip()
+        for tool_call in tool_calls:
+            result, action = _run_tool_call(tool_call, user_key)
+            if action:
+                action_taken, action_result = action, result
+                actions.append({"name": action, "result": result})
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call["id"],
+                "content": json.dumps(result),
+            })
 
     if not final_answer:
         final_answer = "I wasn't able to generate a response. Please try rephrasing your question."
 
-    append_turn(session_id, question, final_answer)
-    return final_answer, action_taken, action_result
+    append_turn(session_id, question, final_answer, actions)
+    return AgentReply(final_answer, action_taken, action_result, actions)

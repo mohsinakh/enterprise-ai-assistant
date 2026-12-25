@@ -19,8 +19,8 @@ from services.announcement_service import get_announcements
 from services.notification_service import send_notification, get_notification_log
 from services.analytics_service    import get_workload_summary, get_leave_overview
 from services.knowledge_service    import search_knowledge_base
-from agent.memory                  import set_preference, get_preferences
-from data.mock_data                import EMPLOYEES
+from agent.memory                  import PREFERENCE_LABELS, set_preference, get_preferences
+from data.mock_data                import EMPLOYEES, find_employees
 
 
 # ---------------------------------------------------------------------------
@@ -45,7 +45,7 @@ TOOL_SCHEMAS_OPENAI = [
                     "description": {"type": "string",  "description": "Detailed description of the issue."},
                     "priority":    {"type": "string",  "enum": ["low", "medium", "high", "critical"],
                                     "description": "Priority level. Default medium unless urgency is stated."},
-                    "assignee_id": {"type": "string",  "description": "Employee ID (E001–E007). Optional."},
+                    "assignee_id": {"type": "string",  "description": "Employee name or ID. Optional."},
                     "tags":        {"type": "array",   "items": {"type": "string"},
                                     "description": "Optional tag list e.g. ['bug', 'auth']."},
                 },
@@ -86,7 +86,7 @@ TOOL_SCHEMAS_OPENAI = [
                     "keyword":     {"type": "string", "description": "Search term for title/description."},
                     "status":      {"type": "string", "enum": ["open", "in_progress", "resolved", "closed"]},
                     "priority":    {"type": "string", "enum": ["low", "medium", "high", "critical"]},
-                    "assignee_id": {"type": "string", "description": "Filter by employee ID."},
+                    "assignee_id": {"type": "string", "description": "Employee name or ID."},
                     "tag":         {"type": "string", "description": "Filter by tag e.g. 'bug'."},
                 },
                 "required": [],
@@ -153,10 +153,10 @@ TOOL_SCHEMAS_OPENAI = [
                     "time":         {"type": "string",  "description": "Start time in HH:MM (24h)."},
                     "duration_min": {"type": "integer", "description": "Duration in minutes. Default 30."},
                     "attendee_ids": {"type": "array",   "items": {"type": "string"},
-                                     "description": "Employee IDs to invite."},
+                                     "description": "Names or IDs of the people to invite."},
                     "location":     {"type": "string",  "description": "Room or video link. Default 'Google Meet'."},
                     "agenda":       {"type": "string",  "description": "Meeting agenda."},
-                    "organiser_id": {"type": "string",  "description": "Organiser employee ID."},
+                    "organiser_id": {"type": "string",  "description": "Organiser's name or ID."},
                 },
                 "required": ["title", "date", "time"],
             },
@@ -170,7 +170,7 @@ TOOL_SCHEMAS_OPENAI = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "employee_id": {"type": "string", "description": "Optional filter by employee ID."},
+                    "employee_id": {"type": "string", "description": "Name or ID. Leave out unless the user names a person."},
                 },
                 "required": [],
             },
@@ -205,7 +205,7 @@ TOOL_SCHEMAS_OPENAI = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "recipient_id": {"type": "string",  "description": "Employee ID of the recipient."},
+                    "recipient_id": {"type": "string",  "description": "Recipient's name or ID."},
                     "message":      {"type": "string",  "description": "The notification message body."},
                     "channel":      {"type": "string",  "enum": ["email", "slack", "sms"],
                                      "description": "Delivery channel. Default 'slack'."},
@@ -267,19 +267,16 @@ TOOL_SCHEMAS_OPENAI = [
         "function": {
             "name": "set_user_preference",
             "description": (
-                "Saves a personal preference or fact about the user so the assistant remembers it. "
-                "Use when the user says 'my name is', 'I am in', 'remember that I', 'I prefer', etc."
+                "Remembers a lasting fact the user states about themselves ('my name is', 'I prefer'). "
+                "Call it once for each fact. Not for problems, requests or questions."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "key":      {"type": "string",
-                                 "description": "Preference key e.g. 'name', 'role', 'dept', 'timezone', 'employee_id'."},
-                    "value":    {"type": "string", "description": "Value to store."},
-                    "user_key": {"type": "string",
-                                 "description": "Identifier for the user. Use the session_id if no employee ID is known."},
+                    "key":   {"type": "string", "enum": list(PREFERENCE_LABELS)},
+                    "value": {"type": "string", "description": "Value to store."},
                 },
-                "required": ["key", "value", "user_key"],
+                "required": ["key", "value"],
             },
         },
     },
@@ -291,13 +288,7 @@ TOOL_SCHEMAS_OPENAI = [
                 "Retrieves saved preferences for the current user. "
                 "Use when the assistant needs to recall the user's name, role, or other stored facts."
             ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "user_key": {"type": "string", "description": "The user identifier (session_id or employee_id)."},
-                },
-                "required": ["user_key"],
-            },
+            "parameters": {"type": "object", "properties": {}, "required": []},
         },
     },
 ]
@@ -306,8 +297,14 @@ TOOL_SCHEMAS_OPENAI = [
 # ---------------------------------------------------------------------------
 # Tool executor
 # ---------------------------------------------------------------------------
-def execute_tool(tool_name: str, tool_input: dict) -> tuple[dict, str]:
-    """Dispatches a tool call. Returns (result_dict, action_name)."""
+def _own_employee_ref(user_key: str) -> str | None:
+    """How the user can be found in the directory, from what they told the assistant."""
+    prefs = get_preferences(user_key)
+    return prefs.get("employee_id") or prefs.get("name")
+
+
+def execute_tool(tool_name: str, tool_input: dict, user_key: str) -> tuple[dict, str]:
+    """Dispatches a tool call for one user. Returns (result_dict, action_name)."""
 
     match tool_name:
         case "create_ticket":
@@ -342,10 +339,9 @@ def execute_tool(tool_name: str, tool_input: dict) -> tuple[dict, str]:
             ), "generate_report"
 
         case "lookup_employee":
-            query   = tool_input["query"].lower()
             matches = [
-                emp for emp in EMPLOYEES.values()
-                if query in emp["name"].lower() or query in emp["id"].lower()
+                {**emp, "manager_name": EMPLOYEES.get(emp["manager"], {}).get("name")}
+                for emp in find_employees(tool_input["query"])
             ]
             if matches:
                 return {"employees": matches, "count": len(matches)}, "lookup_employee"
@@ -360,13 +356,15 @@ def execute_tool(tool_name: str, tool_input: dict) -> tuple[dict, str]:
                 attendee_ids=tool_input.get("attendee_ids", []),
                 location=tool_input.get("location", "Google Meet"),
                 agenda=tool_input.get("agenda", ""),
-                organiser_id=tool_input.get("organiser_id", "E001"),
+                organiser_id=tool_input.get("organiser_id") or _own_employee_ref(user_key),
             ), "schedule_meeting"
 
         case "get_upcoming_meetings":
-            return get_upcoming_meetings(
-                employee_id=tool_input.get("employee_id"),
-            ), "get_upcoming_meetings"
+            result = get_upcoming_meetings(employee_id=tool_input.get("employee_id"))
+            if "error" in result:
+                # Models often pass the user's own name, who may not be in the directory.
+                result = {**get_upcoming_meetings(), "note": f"{result['error']} These are all upcoming meetings."}
+            return result, "get_upcoming_meetings"
 
         case "get_announcements":
             return get_announcements(
@@ -396,14 +394,12 @@ def execute_tool(tool_name: str, tool_input: dict) -> tuple[dict, str]:
             ), "search_knowledge_base"
 
         case "set_user_preference":
-            return set_preference(
-                user_key=tool_input["user_key"],
-                key=tool_input["key"],
-                value=tool_input["value"],
-            ), "set_user_preference"
+            if tool_input["key"] not in PREFERENCE_LABELS:
+                raise ValueError(f"key must be one of {list(PREFERENCE_LABELS)}")
+            return set_preference(user_key, tool_input["key"], tool_input["value"]), "set_user_preference"
 
         case "get_user_preferences":
-            return get_preferences(tool_input["user_key"]), "get_user_preferences"
+            return get_preferences(user_key), "get_user_preferences"
 
         case _:
             raise ValueError(f"Unknown tool: '{tool_name}'")

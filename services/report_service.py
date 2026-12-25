@@ -3,7 +3,7 @@ Report Service — generates structured business reports from mock data.
 Production swap: pull from data warehouse / BI layer.
 """
 
-from datetime import datetime, timezone
+from config import now
 from data.mock_data import TICKETS, EMPLOYEES, PROJECTS, SPRINT_HISTORY, get_ticket_stats
 
 
@@ -14,6 +14,7 @@ def generate_ticket_report() -> dict:
         {
             "id": t["id"],
             "title": t["title"],
+            "status": t["status"],
             "priority": t["priority"],
             "assignee": EMPLOYEES.get(t["assignee"], {}).get("name", "Unknown"),
         }
@@ -22,7 +23,7 @@ def generate_ticket_report() -> dict:
     ]
     return {
         "report_type": "ticket_status",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": now(),
         "summary": (
             f"There are currently {stats['open']} open and {stats['in_progress']} in-progress tickets "
             f"out of {stats['total']} total. {stats['resolved']} have been resolved."
@@ -65,7 +66,7 @@ def generate_project_report(project_id: str | None = None) -> dict:
 
     return {
         "report_type": "project_health",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": now(),
         "summary": overall,
         "data": {"projects": summaries},
     }
@@ -79,7 +80,7 @@ def generate_team_report() -> dict:
 
     return {
         "report_type": "team_overview",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": now(),
         "summary": f"The organisation has {len(EMPLOYEES)} employees across {len(depts)} departments.",
         "data": {"headcount_by_dept": {k: len(v) for k, v in depts.items()}, "departments": depts},
     }
@@ -110,7 +111,7 @@ def generate_sprint_velocity_report(project_id: str | None = None) -> dict:
 
     return {
         "report_type": "sprint_velocity",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": now(),
         "summary": summary,
         "data": data,
     }

@@ -3,7 +3,7 @@ Analytics Service — workload, velocity, and leave insights derived from mock d
 Production swap: pull from a data warehouse / BI layer.
 """
 
-from datetime import date
+from config import today as current_date
 from data.mock_data import EMPLOYEES, TICKETS, LEAVE_RECORDS, SPRINT_HISTORY, PROJECTS
 
 
@@ -71,7 +71,7 @@ def get_sprint_velocity(project_id: str | None = None) -> dict:
 
 def get_leave_overview() -> dict:
     """Who is on leave today and who has upcoming leave."""
-    today = date.today().isoformat()
+    today = current_date().isoformat()
     on_leave_today, upcoming_leave = [], []
 
     for rec in LEAVE_RECORDS:

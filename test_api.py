@@ -10,6 +10,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from unittest.mock import patch, AsyncMock
 from fastapi.testclient import TestClient
+import main
+from agent.orchestrator import AgentReply, LLMError
 from main import app
 
 client = TestClient(app)
@@ -19,7 +21,7 @@ MOCK_RESULT = ("generate_report", {"report_type": "ticket_status"})
 
 
 async def _fake_agent(**kwargs):
-    return (MOCK_ANSWER, MOCK_RESULT[0], MOCK_RESULT[1])
+    return AgentReply(MOCK_ANSWER, *MOCK_RESULT, [{"name": MOCK_RESULT[0], "result": MOCK_RESULT[1]}])
 
 
 # ============================================================================
@@ -158,6 +160,12 @@ class TestSessionEndpoints:
         resp = client.get("/sessions/nonexistent-session-xyz/history")
         assert resp.status_code == 404
 
+    def test_history_keeps_the_tools_behind_each_answer(self):
+        from agent.session import append_turn
+        append_turn("with-tools", "Q", "A", [{"name": "generate_report", "result": {"report_type": "x"}}])
+        messages = client.get("/sessions/with-tools/history").json()["messages"]
+        assert [m["actions"] for m in messages] == [[], [{"name": "generate_report", "result": {"report_type": "x"}}]]
+
     def test_delete_session(self):
         resp = client.delete("/sessions/some-session-to-delete")
         assert resp.status_code == 200
@@ -187,3 +195,61 @@ class TestHealthEndpoint:
         resp = client.get("/health")
         assert resp.status_code == 200
         assert resp.json()["status"] == "ok"
+
+    def test_ready_checks_the_database(self):
+        assert client.get("/ready").status_code == 200
+        with patch("main.store.ping", side_effect=OSError("disk")), patch("main.logger"):
+            assert client.get("/ready").status_code == 503
+
+
+# ============================================================================
+# Access key, rate limit, errors, chat page
+# ============================================================================
+class TestProtection:
+    def test_api_needs_the_key_when_one_is_set(self, monkeypatch):
+        monkeypatch.setattr(main, "API_KEY", "s3cret")
+        open_paths = {"/", "/health", "/ready", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json", "/static"}
+        for route in app.routes:
+            if route.path in open_paths:
+                continue
+            method = next(iter(route.methods - {"HEAD"}))
+            path = route.path.replace("{", "").replace("}", "")
+            assert client.request(method, path).status_code == 401, route.path
+        assert client.get("/stats", headers={"X-API-Key": "wrong"}).status_code == 401
+        assert client.get("/stats", headers={"X-API-Key": "s3cret"}).status_code == 200
+        assert client.get("/stats", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+        assert client.get("/").status_code == client.get("/health").status_code == 200
+
+    def test_rate_limit(self, monkeypatch):
+        monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 2)
+        main._recent.clear()
+        with patch("main.run_agent", side_effect=_fake_agent):
+            codes = [client.post("/ask", json={"question": "Hello there"}) for _ in range(3)]
+        assert [r.status_code for r in codes] == [200, 200, 429]
+        assert int(codes[2].headers["Retry-After"]) > 0
+        main._recent.clear()
+
+    def test_model_trouble_is_explained(self):
+        with patch("main.run_agent", side_effect=LLMError("Busy.", 503, 12)):
+            resp = client.post("/ask", json={"question": "Hello there"})
+        assert (resp.status_code, resp.json()["detail"], resp.headers["Retry-After"]) == (503, "Busy.", "12")
+
+    def test_unexpected_error_does_not_leak(self):
+        with patch("main.run_agent", side_effect=KeyError("secret detail")), patch("main.logger"):
+            resp = client.post("/ask", json={"question": "Hello there"})
+        assert resp.status_code == 500
+        assert "secret" not in resp.text and resp.headers["X-Request-ID"] in resp.json()["detail"]
+
+    def test_other_websites_may_not_call_the_api_by_default(self):
+        resp = client.get("/stats", headers={"Origin": "https://elsewhere.example"})
+        assert "access-control-allow-origin" not in resp.headers
+
+    def test_chat_page(self):
+        page = client.get("/")
+        assert "<title>ACME Assistant</title>" in page.text
+        assert "default-src 'self'" in page.headers["Content-Security-Policy"]
+        assert client.get("/static/app.js").status_code == 200
+
+    def test_upcoming_meetings(self):
+        assert client.get("/meetings?employee=Ananya").json()["count"] >= 1
+        assert client.get("/meetings?employee=Nobody").status_code == 404

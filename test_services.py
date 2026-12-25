@@ -401,3 +401,57 @@ class TestMemory:
         set_preference("user-test-3", "name", "Carol")
         clear_preferences("user-test-3")
         assert get_preferences("user-test-3") == {}
+
+
+# ============================================================================
+# People by name, and saved data
+# ============================================================================
+class TestPeopleByName:
+    def test_meeting_accepts_names_and_reports_who_was_left_out(self):
+        from services.meeting_service import schedule_meeting
+        result = schedule_meeting("Review", "2026-07-02", "11:00", attendee_ids=["Ananya", "james nguyen", "E005", "Zed"])
+        assert result["attendees"] == ["E005", "E002"]
+        assert result["attendee_names"] == ["Ananya Patel", "James Nguyen"]
+        assert result["not_invited"] == ["Employee 'Zed' not found."]
+
+    def test_notification_accepts_a_name(self):
+        from services.notification_service import send_notification
+        assert send_notification("David Kim", "Hi")["recipient"] == "David Kim"
+
+    def test_ambiguous_name_is_not_guessed(self):
+        from services.notification_service import send_notification
+        assert "several employees" in send_notification("a", "Hi")["error"]
+
+    def test_past_meetings_are_not_upcoming(self, monkeypatch):
+        from services.meeting_service import get_upcoming_meetings
+        monkeypatch.setenv("ASSISTANT_TODAY", "2026-06-26")
+        dates = [m["date"] for m in get_upcoming_meetings()["meetings"]]
+        assert dates and min(dates) >= "2026-06-26"
+
+
+class TestReportsMatchTheData:
+    def test_ticket_report_says_which_ticket_has_which_status(self):
+        from services.report_service import generate_report
+        report = generate_report("ticket_status")
+        assert report["generated_at"].startswith("2026-06-23")
+        for t in report["data"]["open_tickets"]:
+            assert t["status"] == TICKETS[t["id"]]["status"]
+
+
+class TestPersistence:
+    def test_changes_survive_a_restart(self, tmp_path):
+        import subprocess
+        env = {**os.environ, "DATA_DIR": str(tmp_path)}
+
+        def run(code):
+            return subprocess.run([sys.executable, "-c", code], env=env, check=True,
+                                  capture_output=True, text=True, cwd=os.path.dirname(os.path.abspath(__file__))).stdout
+
+        run("from services.ticket_service import *; from services.meeting_service import *;"
+            "from services.notification_service import *; from agent.session import *; from agent.memory import *;"
+            "create_ticket('Kept', 'x'); update_ticket_status('TKT-001', 'closed'); schedule_meeting('Kept', '2026-07-01', '10:00');"
+            "send_notification('E004', 'Kept'); append_turn('s', 'Kept', 'a'); set_preference('u', 'name', 'Mo')")
+        out = run("from data.mock_data import *; from agent.session import *; from agent.memory import *;"
+                  "print(TICKETS['TKT-006']['title'], TICKETS['TKT-001']['status'], MEETINGS['MTG-004']['title'],"
+                  "NOTIFICATION_LOG[0]['message'], get_history('s')[0]['content'], get_preferences('u'), next_ticket_id())")
+        assert out.strip() == "Kept closed Kept Kept Kept {'name': 'Mo'} TKT-007"

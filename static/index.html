@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ACME Assistant</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <aside id="side" aria-label="Workspace">
+    <div class="brand"><img src="/static/icon.svg" alt="" width="28" height="28"> ACME Assistant</div>
+    <button id="new" class="primary" type="button">New chat</button>
+    <section>
+      <h2>Open tickets <span id="ticket-count"></span></h2>
+      <ul id="tickets"></ul>
+    </section>
+    <section>
+      <h2>Upcoming meetings</h2>
+      <ul id="meetings"></ul>
+    </section>
+    <footer id="status" role="status">Connecting…</footer>
+  </aside>
+
+  <main>
+    <header>
+      <button id="menu" type="button" aria-label="Show workspace" aria-expanded="false" aria-controls="side">☰</button>
+      <strong>ACME Assistant</strong>
+    </header>
+    <div id="chat" role="log" aria-live="polite">
+      <div id="welcome">
+        <h1>What do you need done?</h1>
+        <p>Ask in your own words. I can file tickets, book meetings, message colleagues, pull reports and look up company policy.</p>
+        <div id="suggestions"></div>
+      </div>
+    </div>
+    <form id="form">
+      <textarea id="question" rows="1" maxlength="2000" placeholder="Ask, or describe a problem…" aria-label="Your message" required></textarea>
+      <button class="primary" id="send" type="submit">Send</button>
+    </form>
+  </main>
+
+  <dialog id="key-dialog">
+    <form method="dialog" id="key-form">
+      <h2>Access key needed</h2>
+      <p>Enter the key your administrator gave you. It is kept until you close this tab.</p>
+      <p id="key-error" class="error" hidden>That key was not accepted.</p>
+      <input id="key" type="password" autocomplete="off" aria-label="Access key" required>
+      <button class="primary" type="submit">Continue</button>
+    </form>
+  </dialog>
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

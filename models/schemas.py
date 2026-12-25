@@ -20,10 +20,12 @@ class AskRequest(BaseModel):
     )
     session_id: Optional[str] = Field(
         default=None,
+        max_length=100,
         description="Pass the same session_id to maintain conversation memory across turns.",
     )
     user_key: Optional[str] = Field(
         default=None,
+        max_length=100,
         description="Stable identifier for cross-session preference memory. Falls back to session_id if omitted.",
     )
 
@@ -75,11 +77,17 @@ ActionTaken = Literal[
 # ---------------------------------------------------------------------------
 # Response
 # ---------------------------------------------------------------------------
+class Action(BaseModel):
+    name: str
+    result: dict
+
+
 class AskResponse(BaseModel):
     answer: str
     session_id: str
     action_taken: Optional[ActionTaken] = "none"
     action_result: Optional[dict] = None
+    actions: list[Action] = Field(default=[], description="Every tool that ran, in order.")
     turn: int = Field(description="Which turn in the conversation this is.")
 
 
@@ -89,6 +97,7 @@ class AskResponse(BaseModel):
 class HistoryMessage(BaseModel):
     role: str
     content: str
+    actions: list[Action] = []
 
 
 class SessionHistoryResponse(BaseModel):

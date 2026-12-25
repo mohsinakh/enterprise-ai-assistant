@@ -1,16 +1,19 @@
 FROM python:3.12-slim
 
 WORKDIR /app
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DATA_DIR=/data PORT=8000
 
-# Install dependencies first (layer cache)
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy project
 COPY . .
-
-# Expose FastAPI port
+RUN useradd --system --uid 10001 app && mkdir /data && chown app /data
+USER app
+VOLUME /data
 EXPOSE 8000
 
-# Uvicorn with generous timeout for local LLM calls
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "180"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD python -c "import os, urllib.request as r; r.urlopen(f'http://127.0.0.1:{os.environ[\"PORT\"]}/ready', timeout=4)"
+
+# One process: tickets and meetings are cached in memory (see data/store.py).
+CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port $PORT"]

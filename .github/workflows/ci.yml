@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t assistant .
+      - name: The container starts, asks for the key and keeps its data
+        run: |
+          run() { docker run -d --name "$1" -p 8000:8000 -v data:/data -e LLM_PROVIDER=ollama -e API_KEY=ci assistant; }
+          healthy() { timeout 40 sh -c "until [ \"\$(docker inspect -f '{{.State.Health.Status}}' $1)\" = healthy ]; do sleep 1; done" || { docker logs "$1"; exit 1; }; }
+          run first && healthy first
+          curl -fsS localhost:8000/ | grep -q "ACME Assistant"
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/tickets)" = 401
+          docker exec first python -c "from services.ticket_service import create_ticket; create_ticket('Kept', 'x')"
+          docker rm -f first && run second && healthy second
+          curl -fsS -H 'X-API-Key: ci' localhost:8000/tickets/TKT-006 | grep -q Kept

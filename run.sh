@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
-# Starts the Enterprise AI Assistant API.
-# Assumes `ollama serve` is already running with the target model pulled.
+# Starts the assistant at http://localhost:8000.
+#   bash run.sh            normal
+#   bash run.sh --reload   restart when code changes
+# HOST and PORT change the address. Only this computer can connect by default;
+# set API_KEY before opening it to others with HOST=0.0.0.0.
 set -euo pipefail
+cd "$(dirname "$0")"
+[ -x venv/bin/python ] && PATH="$PWD/venv/bin:$PATH"
 
-if ! curl -s -o /dev/null "${OLLAMA_BASE_URL:-http://localhost:11434}"; then
-  echo "Ollama doesn't seem to be running at ${OLLAMA_BASE_URL:-http://localhost:11434}."
-  echo "Start it first:  ollama serve"
+# config.py reads .env and the shared LLM env file, and explains what is missing.
+settings=$(python -c 'import config; print(config.LLM_PROVIDER, config.LLM_BASE_URL)')
+read -r provider url <<< "$settings"
+
+if [ "$provider" = "ollama" ] && ! curl -s -o /dev/null "$url"; then
+  echo "Ollama is not running at $url."
+  echo "Start it with 'ollama serve', or set LLM_PROVIDER=groq in .env."
   exit 1
 fi
 
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+exec python -m uvicorn main:app --host "${HOST:-127.0.0.1}" --port "${PORT:-8000}" "$@"
