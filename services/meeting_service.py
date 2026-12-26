@@ -70,9 +70,10 @@ def schedule_meeting(
         "attendees": valid_attendees,
         "attendee_names": [EMPLOYEES[a]["name"] for a in valid_attendees],
         "not_invited": not_invited,
+        "invitations_sent": False,
         "location": location,
         "message": f"Meeting '{title}' scheduled for {date} at {time}, organised by {organiser_name}. "
-                   "It is on the shared calendar; participants are not emailed automatically.",
+                   "The attendees have NOT been told: the user must tell them.",
     }
 
 

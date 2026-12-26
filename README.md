@@ -64,6 +64,7 @@ It also runs on any host that builds a Dockerfile. Mount a disk at `/data`, set 
 | `API_KEY` | none (open) | Key that every API call needs |
 | `RATE_LIMIT_PER_MINUTE` | `30` | Questions per client address; `0` turns it off |
 | `CORS_ORIGINS` | none | Other websites that may call the API |
+| `KB_RANKER` | Python | `rust` uses the [Rust search](#rust-search-optional) |
 | `DATA_DIR` | `./var` (`/data` in Docker) | Where the SQLite database is kept |
 | `ASSISTANT_TODAY` | `2026-06-23` | Date the demo data is built around; `real` uses the clock |
 
@@ -98,7 +99,28 @@ data/store.py      SQLite: conversations, preferences, everything changed
 - **Names are resolved on the server.** "Ananya" becomes `E005`. Unknown or ambiguous names are reported, not guessed.
 - **Provider errors stay in the log.** Users see a plain explanation and a request ID.
 
-<!-- RUST -->
+## Rust search (optional)
+
+The knowledge base ranking also exists in Rust (`rust/kb-rank-rs`). Python stays the default, and the app runs without Rust.
+
+```bash
+make rust                        # needs Rust 1.97 or newer
+KB_RANKER=rust bash run.sh
+make rust-bench
+```
+
+Time per search on an 8 GB M1 MacBook Air, including the cost of passing the articles from Python to Rust:
+
+| Articles | Python | Rust |
+|---:|---:|---:|
+| 8 (the demo) | 0.03 ms | 0.02 ms |
+| 1,000 | 5.5 ms | 2.7 ms |
+| 10,000 | 58 ms | 30 ms |
+| 100,000 | 615 ms | 336 ms |
+
+Rust is about twice as fast, but it only starts to matter from around 10,000 articles. With the demo data nobody would notice, because a question spends seconds waiting for the language model. Rewriting the rest of the app in Rust would not make it feel faster.
+
+The port was made with [Rust Anything](https://github.com/erkamyaman/rust-anything), which compared it with the Python original on 431 recorded and 147 new inputs and found no difference. CI repeats the comparison on the 186 hand-picked inputs.
 
 ## API
 
@@ -129,7 +151,20 @@ make test     # no model or network needed
 make demo     # 16 live questions against a running server
 ```
 
-<!-- RESULTS -->
+### Results
+
+The live test on Groq with `openai/gpt-oss-20b`, 26 December 2026:
+
+| | First version, pointed at Groq | Now |
+|---|---|---|
+| Live questions | Stopped with an error at question 3 of 16; question 1 got no answer | 16 of 16 passed |
+| Rate limit reached | Request fails | Waits and continues, or says how long to wait |
+| Several tools in one question | Only the first one ran | All run |
+| Conversations after a restart | Lost | Kept |
+| Automated tests | 83 | 115 |
+| Ways to use it | API | Chat page and API |
+
+"Passed" means the right tool ran without an error, or that the assistant asked a question when the request was unclear. It does not grade the wording. Small models still phrase things loosely, so report figures are drawn straight from the data and not from the model's text. On the free tier most answers took 3 to 40 seconds, nearly all of it waiting for the token limit.
 
 ## Connect your own systems
 

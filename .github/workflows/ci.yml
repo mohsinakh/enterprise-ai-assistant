@@ -21,6 +21,22 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
 
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: rustup toolchain install 1.97.0 --component rustfmt,clippy && rustup default 1.97.0
+      - run: cargo fmt --check && cargo clippy --release --all-targets --locked -- -D warnings && cargo test --release --locked
+        working-directory: rust/kb-rank-rs
+      - run: make rust && pip install -r requirements-dev.txt
+      - name: Same results as Python
+        run: |
+          python -m pytest -q test_rust_search.py | tee out.txt && grep -q "1 passed" out.txt
+          KB_RANKER=rust python -m pytest -q
+
   docker:
     runs-on: ubuntu-latest
     steps:

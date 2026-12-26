@@ -116,7 +116,7 @@ function markdown(text) {
 function show(node) {
   document.body.classList.add('chatting');
   chat.append(node);
-  node.scrollIntoView({ block: 'end' });
+  chat.scrollTop = chat.scrollHeight;
   return node;
 }
 

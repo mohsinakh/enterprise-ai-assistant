@@ -1,0 +1,52 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "rust/kb_rank.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "kb-rank-rs",
+  "exports": [
+    {
+      "name": "rank_articles",
+      "file": "rust/kb_rank.py",
+      "line": 22,
+      "params": [
+        {
+          "name": "titles",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false,
+          "positional_only": false
+        },
+        {
+          "name": "tags",
+          "ts_type": "string[][]",
+          "optional": false,
+          "rest": false,
+          "positional_only": false
+        },
+        {
+          "name": "contents",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false,
+          "positional_only": false
+        },
+        {
+          "name": "words",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false,
+          "positional_only": false
+        }
+      ],
+      "returns": "int[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}
