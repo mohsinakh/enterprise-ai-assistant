@@ -1,0 +1,244 @@
+{
+  "unit": "rust/kb_rank.py",
+  "files": 5,
+  "fingerprint": "a232424f967894d0",
+  "file_sha256": {
+    "config.py": "f35717aa8435d2dc9575e34f5ffa9a960db5705eac32c6020587fcc8fd7b639c",
+    "data/mock_data.py": "93a0ea1cf55cdbd760e04f51f1a5f6a3a9a0deb868e3962e8636a9fd49fa3f66",
+    "data/store.py": "6bdee7d53b4431a16c7003145ae940520599b836a6f116340c6534eb37d4c318",
+    "rust/kb_rank.py": "89a825eda5f2d195961c53eb1b2935dc23a2026b977ee78fb46ecca1eaeaa760",
+    "services/knowledge_service.py": "64def7812245741ba0c04723b88f9a7636f76bdc667c0194468ef6103addc5a7"
+  },
+  "closure": 2,
+  "producer": {
+    "version": "6.4.0",
+    "sha256": "656bc06f5a2b3bb936379a156ea01abcf4116be14ce5ca47e64c44f23e5541f9",
+    "target": "aarch64-macos"
+  },
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false,
+    "no_messages": false
+  },
+  "time_zone": {
+    "TZ": null,
+    "localtime": "Asia/Kolkata"
+  },
+  "locale": {
+    "LC_ALL": null,
+    "LC_CTYPE": null,
+    "LC_MESSAGES": null,
+    "LANG": null
+  },
+  "cases": 431,
+  "cases_hash": "5d3c0041eab4b299",
+  "coverage": {
+    "lines": 10,
+    "reached": 10,
+    "files": [
+      {
+        "file": "rust/kb_rank.py",
+        "lines": 10,
+        "reached": 10,
+        "missed": ""
+      }
+    ]
+  },
+  "generated": 431,
+  "dropped": 0,
+  "inapplicable": 0,
+  "explored": [],
+  "sources": true,
+  "reach": {
+    "outcomes": 56,
+    "reached": 17,
+    "unreached": [
+      {
+        "file": "config.py",
+        "line": 21,
+        "column": 18,
+        "condition": "os.getenv(\"LLM_ENV_FILE\")",
+        "never": "false"
+      },
+      {
+        "file": "config.py",
+        "line": 28,
+        "column": 4,
+        "condition": "LLM_PROVIDER == \"groq\"",
+        "never": "true"
+      },
+      {
+        "file": "config.py",
+        "line": 35,
+        "column": 6,
+        "condition": "LLM_PROVIDER == \"ollama\"",
+        "never": "false"
+      },
+      {
+        "file": "config.py",
+        "line": 50,
+        "column": 17,
+        "condition": "os.getenv(\"DATA_DIR\")",
+        "never": "false"
+      },
+      {
+        "file": "config.py",
+        "line": 55,
+        "column": 34,
+        "condition": "os.getenv(\"RATE_LIMIT_PER_MINUTE\")",
+        "never": "true"
+      },
+      {
+        "file": "config.py",
+        "line": 57,
+        "column": 91,
+        "condition": "o.strip()",
+        "never": "true"
+      },
+      {
+        "file": "services/knowledge_service.py",
+        "line": 33,
+        "column": 8,
+        "condition": "os.getenv(\"KB_RANKER\") == \"rust\"",
+        "never": "true"
+      },
+      {
+        "file": "services/knowledge_service.py",
+        "line": 38,
+        "column": 9,
+        "condition": "except ImportError as exc",
+        "never": "run"
+      },
+      {
+        "file": "services/knowledge_service.py",
+        "line": 53,
+        "column": 5,
+        "condition": "except TypeError",
+        "never": "run"
+      }
+    ],
+    "never_evaluated": [
+      {
+        "file": "config.py",
+        "line": 33,
+        "column": 12,
+        "condition": "LLM_API_KEY",
+        "never": "evaluated"
+      },
+      {
+        "file": "config.py",
+        "line": 65,
+        "column": 13,
+        "condition": "os.getenv(\"ASSISTANT_TODAY\")",
+        "never": "evaluated"
+      },
+      {
+        "file": "config.py",
+        "line": 66,
+        "column": 28,
+        "condition": "value == \"real\"",
+        "never": "evaluated"
+      },
+      {
+        "file": "config.py",
+        "line": 72,
+        "column": 8,
+        "condition": "os.getenv(\"ASSISTANT_TODAY\") != \"real\"",
+        "never": "evaluated"
+      },
+      {
+        "file": "data/mock_data.py",
+        "line": 338,
+        "column": 12,
+        "condition": "ref",
+        "never": "evaluated"
+      },
+      {
+        "file": "data/mock_data.py",
+        "line": 341,
+        "column": 35,
+        "condition": "ref in (e[\"id\"].lower(), e[\"email\"].lower(), e[\"name\"].lower...",
+        "never": "evaluated"
+      },
+      {
+        "file": "data/mock_data.py",
+        "line": 342,
+        "column": 12,
+        "condition": "exact",
+        "never": "evaluated"
+      },
+      {
+        "file": "data/mock_data.py",
+        "line": 342,
+        "column": 43,
+        "condition": "ref in e[\"name\"].lower()",
+        "never": "evaluated"
+      },
+      {
+        "file": "data/mock_data.py",
+        "line": 348,
+        "column": 8,
+        "condition": "len(found) == 1",
+        "never": "evaluated"
+      },
+      {
+        "file": "data/mock_data.py",
+        "line": 350,
+        "column": 8,
+        "condition": "found",
+        "never": "evaluated"
+      },
+      {
+        "file": "services/knowledge_service.py",
+        "line": 63,
+        "column": 12,
+        "condition": "query.strip()",
+        "never": "evaluated"
+      },
+      {
+        "file": "services/knowledge_service.py",
+        "line": 67,
+        "column": 8,
+        "condition": "category",
+        "never": "evaluated"
+      },
+      {
+        "file": "services/knowledge_service.py",
+        "line": 68,
+        "column": 44,
+        "condition": "a[\"category\"] == category",
+        "never": "evaluated"
+      },
+      {
+        "file": "services/knowledge_service.py",
+        "line": 71,
+        "column": 12,
+        "condition": "top",
+        "never": "evaluated"
+      },
+      {
+        "file": "services/knowledge_service.py",
+        "line": 100,
+        "column": 12,
+        "condition": "a[\"id\"] == article_id",
+        "never": "evaluated"
+      }
+    ],
+    "tried": 1640,
+    "kept": 2
+  },
+  "runtime": {
+    "program": "python3",
+    "version": "Python 3.12.10"
+  },
+  "invocation": {
+    "args": [
+      "record",
+      ".",
+      "--inputs",
+      "inputs.jsonl"
+    ],
+    "cwd": "."
+  }
+}

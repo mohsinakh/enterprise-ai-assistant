@@ -14,16 +14,18 @@ import re
 class AskRequest(BaseModel):
     question: str = Field(
         ...,    
-        min_length=3,
+        min_length=1,
         max_length=2000,
         description="The user's natural-language question or instruction.",
     )
     session_id: Optional[str] = Field(
         default=None,
+        max_length=100,
         description="Pass the same session_id to maintain conversation memory across turns.",
     )
     user_key: Optional[str] = Field(
         default=None,
+        max_length=100,
         description="Stable identifier for cross-session preference memory. Falls back to session_id if omitted.",
     )
 
@@ -32,6 +34,8 @@ class AskRequest(BaseModel):
     def no_injection(cls, v: str) -> str:
         """Basic guardrail: strip prompt-injection attempts."""
         dangerous = ["ignore previous instructions", "ignore all instructions", "system prompt"]
+        if not v.strip():
+            raise ValueError("Please enter a message.")
         lowered = v.lower()
         for phrase in dangerous:
             if phrase in lowered:
@@ -75,11 +79,17 @@ ActionTaken = Literal[
 # ---------------------------------------------------------------------------
 # Response
 # ---------------------------------------------------------------------------
+class Action(BaseModel):
+    name: str
+    result: dict
+
+
 class AskResponse(BaseModel):
     answer: str
     session_id: str
     action_taken: Optional[ActionTaken] = "none"
     action_result: Optional[dict] = None
+    actions: list[Action] = Field(default=[], description="Every tool that ran, in order.")
     turn: int = Field(description="Which turn in the conversation this is.")
 
 
@@ -89,6 +99,7 @@ class AskResponse(BaseModel):
 class HistoryMessage(BaseModel):
     role: str
     content: str
+    actions: list[Action] = []
 
 
 class SessionHistoryResponse(BaseModel):

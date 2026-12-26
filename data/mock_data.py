@@ -9,7 +9,7 @@ In production each section maps to a real backend:
   LEAVE      → HR leave-management module
 """
 
-from datetime import datetime, timezone
+from data import store
 
 # ---------------------------------------------------------------------------
 # Employees
@@ -327,3 +327,40 @@ NOTIFICATION_LOG: list[dict] = []
 
 def next_notification_id() -> str:
     return f"NOTIF-{len(NOTIFICATION_LOG) + 1:03d}"
+
+
+# ---------------------------------------------------------------------------
+# People, by ID, email or name
+# ---------------------------------------------------------------------------
+def find_employees(ref: str) -> list[dict]:
+    """Everyone an ID, email or name can mean. A name may be shortened to its first three letters or more."""
+    ref = " ".join(str(ref).lower().split())
+    if not ref:
+        return []
+    people = list(EMPLOYEES.values())
+    exact = [e for e in people if ref in (e["id"].lower(), e["email"].lower(), e["name"].lower())]
+    if exact:
+        return exact
+
+    def fits(part: str, name: list[str]) -> bool:
+        return part in name or (len(part) >= 3 and any(word.startswith(part) for word in name))
+
+    return [e for e in people if all(fits(part, e["name"].lower().split()) for part in ref.split())]
+
+
+def resolve_employee(ref: str) -> tuple[str | None, str | None]:
+    """(employee ID, None), or (None, why it could not be resolved)."""
+    found = find_employees(ref)
+    if len(found) == 1:
+        return found[0]["id"], None
+    if found:
+        return None, f"'{ref}' matches several employees: {', '.join(e['name'] for e in found)}."
+    return None, f"Employee '{ref}' not found."
+
+
+# ---------------------------------------------------------------------------
+# Changes saved by earlier runs go on top of the demo data
+# ---------------------------------------------------------------------------
+TICKETS.update({r["id"]: r for r in store.load_records("ticket")})
+MEETINGS.update({r["id"]: r for r in store.load_records("meeting")})
+NOTIFICATION_LOG.extend(store.load_records("notification"))

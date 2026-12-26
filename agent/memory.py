@@ -1,48 +1,46 @@
 """
-User Preference Memory — persistent cross-session context across sessionsß.
+User preferences that carry over between conversations, stored in SQLite.
 
-Stores lightweight facts about a user (name, role, preferred channel, timezone)
-so the AI can personalize responses without being told every time.
-
-Production swap: persist to Redis HSET or a users table.
+user_key identifies the person. It comes from the API request, never from the
+model, so a prompt cannot read or change somebody else's preferences.
 """
 
-# user_key → preference dict
-# In production, user_key would come from auth (JWT sub / employee ID)
-_preferences: dict[str, dict] = {}
+from data import store
+
+# What the assistant may remember, and how the model is told about it.
+PREFERENCE_LABELS = {
+    "name": "User's name",
+    "role": "Role",
+    "dept": "Department",
+    "timezone": "Timezone",
+    "employee_id": "Employee ID",
+    "preferred_channel": "Preferred notification channel",
+    "notes": "Notes",
+}
 
 
 def get_preferences(user_key: str) -> dict:
-    return dict(_preferences.get(user_key, {}))
+    return dict(store.query("SELECT key, value FROM preferences WHERE user_key = ? ORDER BY rowid", (user_key,)))
 
 
 def set_preference(user_key: str, key: str, value: str) -> dict:
-    if user_key not in _preferences:
-        _preferences[user_key] = {}
-    _preferences[user_key][key] = value
-    return {"user_key": user_key, "updated": {key: value}, "all": _preferences[user_key]}
+    """Saves a fact. Notes add up; any other key keeps only the latest value."""
+    if key == "notes":
+        notes = (get_preference(user_key, "notes") or "").split("; ")
+        value = "; ".join([n for n in notes if n and n != value] + [value])
+    store.write(("INSERT OR REPLACE INTO preferences VALUES (?, ?, ?)", (user_key, key, str(value))))
+    return {"updated": {key: value}, "all": get_preferences(user_key)}
 
 
 def get_preference(user_key: str, key: str) -> str | None:
-    return _preferences.get(user_key, {}).get(key)
+    return get_preferences(user_key).get(key)
 
 
 def clear_preferences(user_key: str) -> None:
-    _preferences.pop(user_key, None)
+    store.write(("DELETE FROM preferences WHERE user_key = ?", (user_key,)))
 
 
 def build_user_context_snippet(user_key: str) -> str:
-    """
-    Returns a short string injected into the system prompt
-    so the model knows who it's talking to without re-asking.
-    """
-    prefs = _preferences.get(user_key, {})
-    if not prefs:
-        return ""
-    parts = []
-    if "name"     in prefs: parts.append(f"User's name: {prefs['name']}")
-    if "role"     in prefs: parts.append(f"Role: {prefs['role']}")
-    if "dept"     in prefs: parts.append(f"Department: {prefs['dept']}")
-    if "timezone" in prefs: parts.append(f"Timezone: {prefs['timezone']}")
-    if "employee_id" in prefs: parts.append(f"Employee ID: {prefs['employee_id']}")
-    return "\n".join(parts)
+    """Lines added to the system prompt, so the model knows who it is talking to."""
+    prefs = get_preferences(user_key)
+    return "\n".join(f"{label}: {prefs[key]}" for key, label in PREFERENCE_LABELS.items() if key in prefs)

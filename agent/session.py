@@ -1,16 +1,14 @@
 """
-In-memory session store for conversation history.
+Conversation history, stored in SQLite (data/store.py).
 
-Each session holds the full message list for a conversation.
-Claude has no memory between API calls — we re-send the whole history
-each time, which is the standard multi-turn pattern.
-
-Production swap: replace `_sessions` dict with Redis/DynamoDB.
+The model has no memory between calls, so recent history is sent each time.
 """
 
+import json
 import uuid
-from collections import defaultdict
 from typing import TypedDict
+
+from data import store
 
 
 class Message(TypedDict):
@@ -18,40 +16,46 @@ class Message(TypedDict):
     content: str
 
 
-# session_id -> list of messages
-_sessions: dict[str, list[Message]] = defaultdict(list)
-
-
 def get_or_create_session(session_id: str | None) -> str:
-    """Returns existing session_id or creates a new one."""
-    if not session_id:
-        session_id = str(uuid.uuid4())
-    return session_id
+    """Returns the given session_id, or a new one."""
+    return session_id or str(uuid.uuid4())
 
 
-def get_history(session_id: str) -> list[Message]:
-    return list(_sessions[session_id])
+def get_history(session_id: str, limit: int | None = None) -> list[Message]:
+    """Messages oldest first; with a limit, only the most recent ones."""
+    rows = store.query(
+        "SELECT role, content FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
+        (session_id, -1 if limit is None else limit),
+    )
+    return [{"role": role, "content": content} for role, content in reversed(rows)]
 
 
-def append_turn(session_id: str, user_msg: str, assistant_msg: str) -> None:
+def get_transcript(session_id: str) -> list[dict]:
+    """The whole conversation for display, with the tools behind each answer."""
+    rows = store.query("SELECT role, content, actions FROM messages WHERE session_id = ? ORDER BY id", (session_id,))
+    return [{"role": role, "content": content, "actions": json.loads(actions)} for role, content, actions in rows]
+
+
+def append_turn(session_id: str, user_msg: str, assistant_msg: str, actions: list[dict] | None = None) -> None:
     """Appends one user→assistant exchange to the session."""
-    _sessions[session_id].append({"role": "user",      "content": user_msg})
-    _sessions[session_id].append({"role": "assistant", "content": assistant_msg})
+    sql = "INSERT INTO messages (session_id, role, content, actions) VALUES (?, ?, ?, ?)"
+    store.write(
+        (sql, (session_id, "user", user_msg, "[]")),
+        (sql, (session_id, "assistant", assistant_msg, json.dumps(actions or []))),
+    )
 
 
 def get_turn_count(session_id: str) -> int:
     """Number of completed user turns."""
-    history = _sessions[session_id]
-    return sum(1 for m in history if m["role"] == "user")
+    return store.query("SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'user'", (session_id,))[0][0]
 
 
 def clear_session(session_id: str) -> None:
-    _sessions.pop(session_id, None)
+    store.write(("DELETE FROM messages WHERE session_id = ?", (session_id,)))
 
 
 def list_sessions() -> list[dict]:
-    """Returns a summary of every active session."""
-    return [
-        {"session_id": sid, "turn_count": sum(1 for m in msgs if m["role"] == "user")}
-        for sid, msgs in _sessions.items()
-    ]
+    """Returns a summary of every session, most recent first."""
+    rows = store.query(
+        "SELECT session_id, SUM(role = 'user') FROM messages GROUP BY session_id ORDER BY MAX(id) DESC")
+    return [{"session_id": sid, "turn_count": turns} for sid, turns in rows]
