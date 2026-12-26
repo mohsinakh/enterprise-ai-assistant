@@ -48,8 +48,8 @@ def send_notification(
         "status":       "sent",
         "destination":  emp["email"] if channel == "email" else f"@{emp['name'].split()[0].lower()}",
     }
-    NOTIFICATION_LOG.append(record)
     save_record("notification", record)
+    NOTIFICATION_LOG.append(record)
 
     channel_label = {"email": f"email ({emp['email']})", "slack": f"Slack (@{emp['name'].split()[0].lower()})", "sms": "SMS"}.get(channel, channel)
     return {
@@ -67,5 +67,5 @@ def get_notification_log(recipient_id: str | None = None, limit: int = 20) -> di
     logs = list(NOTIFICATION_LOG)
     if recipient_id:
         logs = [n for n in logs if n["recipient_id"] == recipient_id]
-    logs = sorted(logs, key=lambda x: x["sent_at"], reverse=True)[:limit]
+    logs = logs[::-1][:limit]   # newest first
     return {"count": len(logs), "notifications": logs}

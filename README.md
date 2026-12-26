@@ -64,7 +64,7 @@ It also runs on any host that builds a Dockerfile. Mount a disk at `/data`, set 
 | `API_KEY` | none (open) | Key that every API call needs |
 | `RATE_LIMIT_PER_MINUTE` | `30` | Questions per client address; `0` turns it off |
 | `CORS_ORIGINS` | none | Other websites that may call the API |
-| `KB_RANKER` | Python | `rust` uses the [Rust search](#rust-search-optional) |
+| `KB_RANKER` (not in the Docker image) | Python | `rust` uses the [Rust search](#rust-search-optional) |
 | `DATA_DIR` | `./var` (`/data` in Docker) | Where the SQLite database is kept |
 | `ASSISTANT_TODAY` | `2026-06-23` | Date the demo data is built around; `real` uses the clock |
 
@@ -161,7 +161,7 @@ The live test on Groq with `openai/gpt-oss-20b`, 26 December 2026:
 | Rate limit reached | Request fails | Waits and continues, or says how long to wait |
 | Several tools in one question | Only the first one ran | All run |
 | Conversations after a restart | Lost | Kept |
-| Automated tests | 83 | 115 |
+| Automated tests | 83 | 128 |
 | Ways to use it | API | Chat page and API |
 
 "Passed" means the right tool ran without an error, or that the assistant asked a question when the request was unclear. It does not grade the wording. Small models still phrase things loosely, so report figures are drawn straight from the data and not from the model's text. On the free tier most answers took 3 to 40 seconds, nearly all of it waiting for the token limit.

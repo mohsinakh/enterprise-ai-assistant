@@ -14,7 +14,7 @@ import re
 class AskRequest(BaseModel):
     question: str = Field(
         ...,    
-        min_length=3,
+        min_length=1,
         max_length=2000,
         description="The user's natural-language question or instruction.",
     )
@@ -34,6 +34,8 @@ class AskRequest(BaseModel):
     def no_injection(cls, v: str) -> str:
         """Basic guardrail: strip prompt-injection attempts."""
         dangerous = ["ignore previous instructions", "ignore all instructions", "system prompt"]
+        if not v.strip():
+            raise ValueError("Please enter a message.")
         lowered = v.lower()
         for phrase in dangerous:
             if phrase in lowered:

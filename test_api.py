@@ -50,8 +50,8 @@ class TestAskEndpoint:
             resp = client.post("/ask", json={"question": "Hello there", "session_id": sid})
         assert resp.json()["session_id"] == sid
 
-    def test_ask_rejects_short_question(self):
-        resp = client.post("/ask", json={"question": "hi"})
+    def test_ask_rejects_blank_question(self):
+        resp = client.post("/ask", json={"question": "   "})
         assert resp.status_code == 422
 
     def test_ask_rejects_injection(self):

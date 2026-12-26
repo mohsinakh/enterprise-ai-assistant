@@ -18,9 +18,10 @@ import json
 import httpx
 import logging
 import math
+import sqlite3
 from typing import NamedTuple
 
-from agent.tools import TOOL_SCHEMAS_OPENAI, execute_tool
+from agent.tools import TOOL_SCHEMAS_OPENAI, check_arguments, execute_tool
 from agent.session import get_history, append_turn
 from agent.memory import build_user_context_snippet
 from config import (
@@ -65,13 +66,13 @@ def _run_tool_call(tool_call: dict, user_key: str) -> tuple[dict, str | None]:
     fn = tool_call["function"]
     try:
         tool_input = json.loads(fn.get("arguments") or "{}") or {}
-        # Small models send null for optional arguments they do not need.
-        tool_input = {k: v for k, v in tool_input.items() if v is not None}
+        tool_input = check_arguments(fn["name"], tool_input)
         logger.info("Tool called: %s", fn["name"])
         logger.debug("Tool input: %s", tool_input)   # may hold personal data
         return execute_tool(fn["name"], tool_input, user_key)
-    except KeyError as e:
-        return {"error": f"Missing required argument {e} for {fn['name']}."}, None
+    except sqlite3.Error:
+        logger.exception("Could not save the result of %s", fn["name"])
+        return {"error": "The change could not be saved, so nothing was done."}, None
     except (ValueError, TypeError, AttributeError) as e:
         return {"error": f"Invalid call to {fn['name']}: {e}"}, None
 
@@ -99,7 +100,12 @@ async def _call_llm(messages: list[dict], tools: list[dict]) -> dict:
             except httpx.HTTPError as e:
                 logger.error("%s unreachable: %s", LLM_PROVIDER, e)
                 raise LLMError(f"The language model ({LLM_PROVIDER}) cannot be reached right now.", 503)
-            if resp.status_code != 429 or attempt == MAX_RETRIES:
+            if attempt == MAX_RETRIES:
+                break
+            if resp.status_code == 400 and "tool_use_failed" in resp.text:
+                logger.info("The model wrote an invalid tool call, asking again")
+                continue
+            if resp.status_code != 429:
                 break
             wait = _retry_wait(resp, attempt)
             if wait > MAX_RETRY_WAIT:
@@ -120,6 +126,12 @@ async def _call_llm(messages: list[dict], tools: list[dict]) -> dict:
         raise LLMError("The language model could not process this request. Try rephrasing it.")
 
     return resp.json()
+
+
+def _describe(actions: list[dict], problem: LLMError) -> str:
+    """An answer without the model: what the tools reported, and what went wrong after."""
+    done = [a["result"].get("message") or a["result"].get("summary") or a["name"].replace("_", " ") for a in actions]
+    return "\n".join(["This part is done:", *(f"- {d}" for d in done), f"I could not continue after that. {problem}"])
 
 
 def _duration(seconds: int) -> str:
@@ -158,7 +170,14 @@ async def run_agent(
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         # The last round gets no tools, so the model has to answer.
         tools = TOOL_SCHEMAS_OPENAI if round_no < MAX_TOOL_ROUNDS else []
-        data = await _call_llm(messages, tools)
+        try:
+            data = await _call_llm(messages, tools)
+        except LLMError as e:
+            if not actions:
+                raise
+            # Something was already done. Say so, or a retry would do it twice.
+            final_answer = _describe(actions, e)
+            break
         message = data["choices"][0]["message"]
         tool_calls = message.get("tool_calls") or []
 

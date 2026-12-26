@@ -29,6 +29,7 @@ const ACTIONS = {
 
 const userKey = localStorage.userKey ||= crypto.randomUUID?.() ?? String(Math.random()).slice(2);
 let sessionId = localStorage.sessionId || null;
+let chatNumber = 0;   // goes up with every new chat, so late answers to an old one are dropped
 
 // ── Server ───────────────────────────────────────────────────────────────
 async function api(path, options = {}) {
@@ -58,8 +59,11 @@ function askForKey() {
     $('key-error').hidden = !sessionStorage.accessKey;
     $('key').value = '';
     $('key-dialog').oncancel = (event) => event.preventDefault();
+    // Browsers close a dialog on a second Escape whatever oncancel says.
+    $('key-dialog').onclose = () => { if (keyPrompt) $('key-dialog').showModal(); };
     $('key-form').onsubmit = () => {
-      sessionStorage.accessKey = $('key').value.trim();
+      // Copied keys can carry invisible characters, which a header cannot hold.
+      sessionStorage.accessKey = $('key').value.replace(/[^\x21-\x7e]/g, '');
       keyPrompt = null;
       resolve();
     };
@@ -162,6 +166,7 @@ function reportTables({ report_type: type, data = {} }) {
 
 // ── Chat ─────────────────────────────────────────────────────────────────
 async function ask(text) {
+  const chatOfThis = chatNumber;
   send.disabled = true;
   document.body.classList.remove('show-side');
   showQuestion(text);
@@ -172,19 +177,23 @@ async function ask(text) {
       method: 'POST',
       body: JSON.stringify({ question: text, session_id: sessionId, user_key: userKey }),
     });
+    loadWorkspace();
+    if (chatOfThis !== chatNumber) return;
     sessionId = localStorage.sessionId = reply.session_id;
     waiting.remove();
     showAnswer(reply.answer, reply.actions);
-    loadWorkspace();
   } catch (error) {
+    if (chatOfThis !== chatNumber) return;
     waiting.remove();
     const retry = el('button', { type: 'button' }, 'Try again');
     const box = show(el('div', { className: 'reply' }, el('p', { className: 'error' }, error.message), retry));
     retry.onclick = () => { box.previousElementSibling.remove(); box.remove(); ask(text); };
   } finally {
     clearTimeout(slow);
-    send.disabled = false;
-    question.focus();
+    if (chatOfThis === chatNumber) {
+      send.disabled = false;
+      question.focus();
+    }
   }
 }
 
@@ -207,6 +216,8 @@ question.onkeydown = (event) => {
   }
 };
 $('new').onclick = () => {
+  chatNumber += 1;
+  send.disabled = false;
   sessionId = null;
   localStorage.removeItem('sessionId');
   [...chat.children].filter((c) => c.id !== 'welcome').forEach((c) => c.remove());

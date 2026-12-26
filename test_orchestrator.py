@@ -11,7 +11,7 @@ import pytest
 
 from agent import orchestrator
 from agent.memory import clear_preferences, get_preferences, set_preference
-from agent.session import append_turn, clear_session
+from agent.session import append_turn, clear_session, get_history
 
 
 def call(name, args, call_id="c1"):
@@ -157,3 +157,28 @@ def test_calendar_question_with_an_unknown_name_still_answers(llm):
     llm[0].extend([reply(tool_calls=[call("get_upcoming_meetings", '{"employee_id":"Visitor"}')]), reply("Here.")])
     result = ask().action_result
     assert result["count"] > 0 and "'Visitor' not found" in result["note"]
+
+
+def test_failure_after_a_change_reports_the_change(llm):
+    script, _, _ = llm
+    script += [reply(tool_calls=[call("create_ticket", '{"title":"Down","description":"x"}')]),
+               httpx.Response(429, headers={"retry-after": "3600"})]
+    result = ask("prod is down")
+    assert result.action_result["ticket_id"] in result.answer and "60 minutes" in result.answer
+    assert get_history("orch-session")[-1]["content"] == result.answer
+
+
+def test_tool_call_refused_by_the_provider_is_asked_again(llm):
+    script, _, _ = llm
+    script += [httpx.Response(400, json={"error": {"code": "tool_use_failed"}}), reply("Hi.")]
+    assert ask().answer == "Hi."
+
+
+def test_arguments_are_brought_into_their_declared_types(llm):
+    script, _, _ = llm
+    script += [reply(tool_calls=[call("create_ticket", '{"title":404,"description":"x","priority":"High","tags":"web, bug"}')]), reply("Ok.")]
+    ticket = ask().action_result
+    assert (ticket["title"], ticket["priority"], ticket["tags"]) == ("404", "high", ["web", "bug"])
+    script += [reply(tool_calls=[call("schedule_meeting", '{"title":"S","date":"2026-07-02","time":"10:00","duration_min":"45","attendee_ids":"James"}')]), reply("Ok.")]
+    meeting = ask().action_result
+    assert (meeting["attendees"], meeting["not_invited"], meeting["duration_min"]) == (["E002"], [], 45)

@@ -333,13 +333,19 @@ def next_notification_id() -> str:
 # People, by ID, email or name
 # ---------------------------------------------------------------------------
 def find_employees(ref: str) -> list[dict]:
-    """Every employee an ID, email, full name or part of a name can mean."""
+    """Everyone an ID, email or name can mean. A name may be shortened to its first three letters or more."""
     ref = " ".join(str(ref).lower().split())
     if not ref:
         return []
     people = list(EMPLOYEES.values())
     exact = [e for e in people if ref in (e["id"].lower(), e["email"].lower(), e["name"].lower())]
-    return exact or [e for e in people if ref in e["name"].lower()]
+    if exact:
+        return exact
+
+    def fits(part: str, name: list[str]) -> bool:
+        return part in name or (len(part) >= 3 and any(word.startswith(part) for word in name))
+
+    return [e for e in people if all(fits(part, e["name"].lower().split()) for part in ref.split())]
 
 
 def resolve_employee(ref: str) -> tuple[str | None, str | None]:

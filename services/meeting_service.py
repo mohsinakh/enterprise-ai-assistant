@@ -3,7 +3,8 @@ Meeting Service — mock calendar/scheduling system.
 Production swap: replace with Google Calendar API / Microsoft Graph (Outlook).
 """
 
-from datetime import datetime
+import calendar
+from datetime import date as Date, datetime, timedelta
 
 from config import today
 from data.mock_data import MEETINGS, EMPLOYEES, next_meeting_id, resolve_employee
@@ -24,8 +25,9 @@ def schedule_meeting(
     Schedules a new meeting. Validates date (YYYY-MM-DD) and time (HH:MM) format.
     """
     try:
-        datetime.strptime(date, "%Y-%m-%d")
-        datetime.strptime(time, "%H:%M")
+        # Stored with leading zeros, so that text sorts by time.
+        date = datetime.strptime(date, "%Y-%m-%d").strftime("%Y-%m-%d")
+        time = datetime.strptime(time, "%H:%M").strftime("%H:%M")
     except ValueError:
         return {
             "error": (
@@ -57,8 +59,8 @@ def schedule_meeting(
         "recurrence": "none",
         "agenda": agenda,
     }
-    MEETINGS[meeting_id] = meeting
     save_record("meeting", meeting)
+    MEETINGS[meeting_id] = meeting
 
     organiser_name = EMPLOYEES[organiser_id]["name"] if organiser_id else "you"
     return {
@@ -73,13 +75,31 @@ def schedule_meeting(
         "invitations_sent": False,
         "location": location,
         "message": f"Meeting '{title}' scheduled for {date} at {time}, organised by {organiser_name}. "
-                   "The attendees have NOT been told: the user must tell them.",
+                   "The attendees have not been told yet.",
     }
+
+
+def _next_date(meeting: dict) -> str:
+    """The meeting's next date from today on, or its last date when it is over."""
+    first, now = Date.fromisoformat(meeting["date"]), today()
+    if first >= now:
+        return meeting["date"]
+    days = {"weekly": 7, "biweekly": 14}.get(meeting["recurrence"])
+    if days:
+        return (now + timedelta(days=(first - now).days % days)).isoformat()
+    if meeting["recurrence"] == "monthly":
+        for month in (now.year * 12 + now.month - 1, now.year * 12 + now.month):
+            year, month = month // 12, month % 12 + 1
+            following = Date(year, month, min(first.day, calendar.monthrange(year, month)[1]))
+            if following >= now:
+                return following.isoformat()
+    return meeting["date"]
 
 
 def get_upcoming_meetings(employee_id: str | None = None) -> dict:
     """Returns meetings from today on, optionally only those involving one employee."""
-    meetings = [m for m in MEETINGS.values() if m["date"] >= today().isoformat()]
+    meetings = [{**m, "date": _next_date(m)} for m in MEETINGS.values()]
+    meetings = [m for m in meetings if m["date"] >= today().isoformat()]
     if employee_id:
         employee_id, problem = resolve_employee(employee_id)
         if problem:

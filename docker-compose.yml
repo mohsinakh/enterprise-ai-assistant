@@ -15,6 +15,7 @@ services:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1}
       API_KEY: ${API_KEY:?Set API_KEY, for example to the output of 'openssl rand -hex 24'}
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-30}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}   # your proxy's address
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       ASSISTANT_TODAY: ${ASSISTANT_TODAY:-}
     volumes:

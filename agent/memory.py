@@ -24,6 +24,10 @@ def get_preferences(user_key: str) -> dict:
 
 
 def set_preference(user_key: str, key: str, value: str) -> dict:
+    """Saves a fact. Notes add up; any other key keeps only the latest value."""
+    if key == "notes":
+        notes = (get_preference(user_key, "notes") or "").split("; ")
+        value = "; ".join([n for n in notes if n and n != value] + [value])
     store.write(("INSERT OR REPLACE INTO preferences VALUES (?, ?, ?)", (user_key, key, str(value))))
     return {"updated": {key: value}, "all": get_preferences(user_key)}
 

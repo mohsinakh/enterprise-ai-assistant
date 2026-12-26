@@ -297,6 +297,46 @@ TOOL_SCHEMAS_OPENAI = [
 # ---------------------------------------------------------------------------
 # Tool executor
 # ---------------------------------------------------------------------------
+_PARAMETERS = {t["function"]["name"]: t["function"]["parameters"] for t in TOOL_SCHEMAS_OPENAI}
+
+
+def _convert(name: str, value, spec: dict):
+    """The value in the type the tool declares. Small models mix up text, numbers and lists."""
+    match spec["type"]:
+        case "string" if isinstance(value, (str, int, float)):
+            value = str(value)
+            allowed = spec.get("enum")
+            if allowed and value not in allowed:
+                value = value.strip().lower().replace(" ", "_")
+                if value not in allowed:
+                    raise ValueError(f"{name} must be one of {allowed}")
+            return value
+        case "integer" if not isinstance(value, bool):
+            return int(value)
+        case "boolean" if isinstance(value, bool) or str(value).lower() in ("true", "false"):
+            return str(value).lower() == "true"
+        case "array":
+            items = value.split(",") if isinstance(value, str) else value
+            if isinstance(items, list) and all(isinstance(i, (str, int)) for i in items):
+                return [str(i).strip() for i in items if str(i).strip()]
+    raise ValueError(f"{name} must be of type {spec['type']}")
+
+
+def check_arguments(tool_name: str, tool_input: dict) -> dict:
+    """The arguments a tool declares, in their declared types. Raises ValueError otherwise."""
+    if tool_name not in _PARAMETERS:
+        raise ValueError(f"Unknown tool: '{tool_name}'")
+    if not isinstance(tool_input, dict):
+        raise ValueError("arguments must be an object")
+    specs = _PARAMETERS[tool_name]["properties"]
+    # Models send null for optional arguments they do not need.
+    checked = {k: _convert(k, v, specs[k]) for k, v in tool_input.items() if k in specs and v is not None}
+    missing = [k for k in _PARAMETERS[tool_name]["required"] if k not in checked]
+    if missing:
+        raise ValueError(f"missing {', '.join(missing)}")
+    return checked
+
+
 def _own_employee_ref(user_key: str) -> str | None:
     """How the user can be found in the directory, from what they told the assistant."""
     prefs = get_preferences(user_key)

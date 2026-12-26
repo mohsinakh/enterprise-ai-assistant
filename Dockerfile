@@ -16,4 +16,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD python -c "import os, urllib.request as r; r.urlopen(f'http://127.0.0.1:{os.environ[\"PORT\"]}/ready', timeout=4)"
 
 # One process: tickets and meetings are cached in memory (see data/store.py).
-CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port $PORT"]
+# Idle connections stay open longer than the usual 60 seconds of a load balancer.
+CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port $PORT --timeout-keep-alive 75"]

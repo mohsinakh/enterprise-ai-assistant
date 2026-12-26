@@ -47,8 +47,8 @@ def create_ticket(
         "updated_at": created_at,
     }
 
+    save_record("ticket", ticket)   # first, so a failed write leaves nothing behind
     TICKETS[ticket_id] = ticket
-    save_record("ticket", ticket)
 
     assignee = EMPLOYEES[assignee_id]
     return {
@@ -73,9 +73,9 @@ def update_ticket_status(ticket_id: str, new_status: str, comment: str = "") -> 
         return {"error": f"Invalid status '{new_status}'. Must be one of: {sorted(VALID_STATUSES)}"}
 
     old_status = TICKETS[tid]["status"]
-    TICKETS[tid]["status"] = new_status
-    TICKETS[tid]["updated_at"] = now()
-    save_record("ticket", TICKETS[tid])
+    ticket = {**TICKETS[tid], "status": new_status, "updated_at": now()}
+    save_record("ticket", ticket)
+    TICKETS[tid] = ticket
 
     message = f"Ticket {tid} moved from {old_status} to {new_status}."
     if comment:
